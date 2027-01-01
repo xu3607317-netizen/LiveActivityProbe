@@ -1,0 +1,92 @@
+name: Build IPA
+
+# 用 GitHub 的 macOS runner 当云 Mac：把编译产物打成 IPA 并作为 artifact 上传。
+# 触发方式：Actions 页面手动 Run workflow，或推送 v* 标签（如 v1.0）。
+#
+# 说明：仓库里没有签名证书，所以这条流水线产出的是「未签名 IPA」。
+# 未签名 IPA 不能直接双击安装，需要用 Sideloadly / AltStore / eSign 等工具
+# 用你自己的 Apple ID 重签后再装（免费 Apple ID 也可，7 天有效期）。
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Build unsigned IPA
+    # macos-14 = Apple Silicon 机器，预装 Xcode 15.x（iOS 17 SDK）
+    runs-on: macos-14
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain and schemes
+        run: |
+          xcodebuild -version
+          echo "--- schemes ---"
+          xcodebuild -list -project LiveActivityProbe.xcodeproj
+
+      - name: Archive (signing disabled)
+        run: |
+          xcodebuild archive \
+            -project LiveActivityProbe.xcodeproj \
+            -scheme LiveActivityProbe \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/LiveActivityProbe.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/LiveActivityProbe.xcarchive/Products/Applications/LiveActivityProbe.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::找不到 LiveActivityProbe.app，archive 产物结构如下："
+            find "$RUNNER_TEMP/LiveActivityProbe.xcarchive/Products" -maxdepth 3
+            exit 1
+          fi
+
+          echo "--- 产物自检 ---"
+          ls -la "$APP"
+          # Widget Extension 必须被正确嵌入，否则 Live Activity 不会生效
+          if [ ! -d "$APP/PlugIns/LiveActivityProbeWidgetExtension.appex" ]; then
+            echo "::error::appex 没有被嵌入 app/PlugIns，检查 Embed Foundation Extensions 阶段"
+            exit 1
+          fi
+          # Info.plist 的 NSSupportsLiveActivities 必须是 true
+          /usr/libexec/PlistBuddy -c "Print :NSSupportsLiveActivities" "$APP/Info.plist"
+
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry LiveActivityProbe-unsigned.ipa Payload
+          ls -lh LiveActivityProbe-unsigned.ipa
+          unzip -l LiveActivityProbe-unsigned.ipa | head -30
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveActivityProbe-unsigned-ipa
+          path: ${{ runner.temp }}/LiveActivityProbe-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Job summary
+        run: |
+          {
+            echo "### 未签名 IPA 已生成"
+            echo ""
+            echo "- 产物：`LiveActivityProbe-unsigned.ipa`（在本次 run 的 Artifacts 里下载）"
+            echo "- 安装：用 Sideloadly / AltStore 重签后侧载；免费 Apple ID 签名有效期 7 天"
+            echo "- 真机要求：iOS 17+，灵动岛相关验证需 iPhone 14 Pro 及以上 / 15 全系"
+            echo "- 提醒：跑之前把 Bundle ID 与 App Group 改成你账号下的值，否则 App Group 会显示不可用"
+          } >> "$GITHUB_STEP_SUMMARY"
