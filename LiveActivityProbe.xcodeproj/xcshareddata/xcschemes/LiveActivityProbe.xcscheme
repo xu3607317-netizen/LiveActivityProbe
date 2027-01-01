@@ -20,20 +20,6 @@
                ReferencedContainer = "container:LiveActivityProbe.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
-         <BuildActionEntry
-            buildForTesting = "YES"
-            buildForRunning = "YES"
-            buildForProfiling = "YES"
-            buildForArchiving = "YES"
-            buildForAnalyzing = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4A0000000000000000000002"
-               BuildableName = "LiveActivityProbeWidgetExtension.appex"
-               BlueprintName = "LiveActivityProbeWidgetExtension"
-               ReferencedContainer = "container:LiveActivityProbe.xcodeproj">
-            </BuildableReference>
-         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
