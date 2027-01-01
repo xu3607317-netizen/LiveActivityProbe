@@ -24,8 +24,8 @@ permissions:
 jobs:
   build-ipa:
     name: Build unsigned IPA
-    # macos-14 = Apple Silicon 机器，预装 Xcode 15.x（iOS 17 SDK）
-    runs-on: macos-14
+    # macos-latest = 自动解析到当前可用的 macOS runner（预装 Xcode，满足 iOS 17 SDK）
+    runs-on: macos-latest
     timeout-minutes: 40
 
     steps:
@@ -86,7 +86,7 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" \
               --title "Unsigned IPA (latest)" \
-              --notes "自动构建的未签名 IPA。需用 Sideloadly / AltStore / eSign 以自己的 Apple ID 重签后安装。Live Activity 与 App Group 能力在免费账号签名下可能不可用。"
+              --notes "自动构建的未签名 IPA。需用 Sideloadly / AltStore / eSign 以自己的 Apple ID 重签后安装。"
           gh release upload "$TAG" "$RUNNER_TEMP/LiveActivityProbe-unsigned.ipa" --clobber
           gh release view "$TAG" --json assets --jq '.assets[].name'
 
@@ -99,20 +99,20 @@ jobs:
           {
             echo "# Build IPA — run #${{ github.run_number }}"
             echo ""
-            echo "串行状态: ${{ job.status }}"
+            echo "job status: ${{ job.status }}"
             echo ""
-            echo "## 错误行"
+            echo "## 错误行 / error lines"
             echo '```'
             if [ -f "$LOG" ]; then
-              grep -nE "error:|fatal error|The following build commands failed|BUILD FAILED" "$LOG" | head -120 || echo "(无 error 关键字)"
+              grep -nE "error:|fatal error|The following build commands failed|BUILD FAILED" "$LOG" | head -120 || echo "(none)"
             else
               echo "(build.log 不存在：可能在更早的步骤就失败了)"
             fi
             echo '```'
             echo ""
-            echo "## 日志尾部"
+            echo "## 日志尾部 / tail"
             echo '```'
-            if [ -f "$LOG" ]; then tail -80 "$LOG"; else echo "(无)"; fi
+            if [ -f "$LOG" ]; then tail -80 "$LOG"; else echo "(none)"; fi
             echo '```'
           } > "$SUMMARY"
           wc -c "$SUMMARY"
