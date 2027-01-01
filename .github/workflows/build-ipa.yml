@@ -1,27 +1,32 @@
 name: Build IPA
 
-# 用 GitHub 的 macOS runner 当云 Mac：把编译产物打成 IPA 并作为 artifact 上传。
-# 触发方式：Actions 页面手动 Run workflow，或推送 v* 标签（如 v1.0）。
+# 用 GitHub 的 macOS runner 当云 Mac：编译 → 打成未签名 IPA → 挂到 release（免登录下载）。
+# 触发：push 到 main（含本文件改动）或手动 Run workflow。
 #
-# 说明：仓库里没有签名证书，所以这条流水线产出的是「未签名 IPA」。
-# 未签名 IPA 不能直接双击安装，需要用 Sideloadly / AltStore / eSign 等工具
-# 用你自己的 Apple ID 重签后再装（免费 Apple ID 也可，7 天有效期）。
+# 产物：
+#   https://github.com/<owner>/<repo>/releases/download/unsigned-latest/LiveActivityProbe-unsigned.ipa
+# 日志：
+#   ci-logs 分支的 ci/build-log.md（只保留错误行 + 尾部输出，便于排查）
+#
+# 未签名 IPA 需用 Sideloadly / AltStore / eSign 以自己的 Apple ID 重签后安装。
 
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths-ignore:
+      - 'ci/**'
+      - '**/*.md'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ipa:
     name: Build unsigned IPA
     # macos-14 = Apple Silicon 机器，预装 Xcode 15.x（iOS 17 SDK）
     runs-on: macos-14
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -35,6 +40,7 @@ jobs:
 
       - name: Archive (signing disabled)
         run: |
+          set -o pipefail
           xcodebuild archive \
             -project LiveActivityProbe.xcodeproj \
             -scheme LiveActivityProbe \
@@ -43,26 +49,25 @@ jobs:
             -archivePath "$RUNNER_TEMP/LiveActivityProbe.xcarchive" \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Package IPA
         run: |
           set -euo pipefail
           APP="$RUNNER_TEMP/LiveActivityProbe.xcarchive/Products/Applications/LiveActivityProbe.app"
           if [ ! -d "$APP" ]; then
-            echo "::error::找不到 LiveActivityProbe.app，archive 产物结构如下："
+            echo "::error::找不到 LiveActivityProbe.app"
             find "$RUNNER_TEMP/LiveActivityProbe.xcarchive/Products" -maxdepth 3
             exit 1
           fi
 
           echo "--- 产物自检 ---"
           ls -la "$APP"
-          # Widget Extension 必须被正确嵌入，否则 Live Activity 不会生效
           if [ ! -d "$APP/PlugIns/LiveActivityProbeWidgetExtension.appex" ]; then
-            echo "::error::appex 没有被嵌入 app/PlugIns，检查 Embed Foundation Extensions 阶段"
+            echo "::error::appex 没有被嵌入 app/PlugIns"
+            find "$APP" -maxdepth 2
             exit 1
           fi
-          # Info.plist 的 NSSupportsLiveActivities 必须是 true
           /usr/libexec/PlistBuddy -c "Print :NSSupportsLiveActivities" "$APP/Info.plist"
 
           mkdir -p "$RUNNER_TEMP/Payload"
@@ -70,23 +75,53 @@ jobs:
           cd "$RUNNER_TEMP"
           zip -qry LiveActivityProbe-unsigned.ipa Payload
           ls -lh LiveActivityProbe-unsigned.ipa
-          unzip -l LiveActivityProbe-unsigned.ipa | head -30
 
-      - name: Upload IPA
-        uses: actions/upload-artifact@v4
-        with:
-          name: LiveActivityProbe-unsigned-ipa
-          path: ${{ runner.temp }}/LiveActivityProbe-unsigned.ipa
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Job summary
+      - name: Publish IPA to release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          TAG=unsigned-latest
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" \
+              --title "Unsigned IPA (latest)" \
+              --notes "自动构建的未签名 IPA。需用 Sideloadly / AltStore / eSign 以自己的 Apple ID 重签后安装。Live Activity 与 App Group 能力在免费账号签名下可能不可用。"
+          gh release upload "$TAG" "$RUNNER_TEMP/LiveActivityProbe-unsigned.ipa" --clobber
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+
+      - name: Publish build log
+        if: always()
+        run: |
+          set -uo pipefail
+          SUMMARY="$RUNNER_TEMP/summary.txt"
+          LOG="$RUNNER_TEMP/build.log"
           {
-            echo "### 未签名 IPA 已生成"
+            echo "# Build IPA — run #${{ github.run_number }}"
             echo ""
-            echo "- 产物：`LiveActivityProbe-unsigned.ipa`（在本次 run 的 Artifacts 里下载）"
-            echo "- 安装：用 Sideloadly / AltStore 重签后侧载；免费 Apple ID 签名有效期 7 天"
-            echo "- 真机要求：iOS 17+，灵动岛相关验证需 iPhone 14 Pro 及以上 / 15 全系"
-            echo "- 提醒：跑之前把 Bundle ID 与 App Group 改成你账号下的值，否则 App Group 会显示不可用"
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "串行状态: ${{ job.status }}"
+            echo ""
+            echo "## 错误行"
+            echo '```'
+            if [ -f "$LOG" ]; then
+              grep -nE "error:|fatal error|The following build commands failed|BUILD FAILED" "$LOG" | head -120 || echo "(无 error 关键字)"
+            else
+              echo "(build.log 不存在：可能在更早的步骤就失败了)"
+            fi
+            echo '```'
+            echo ""
+            echo "## 日志尾部"
+            echo '```'
+            if [ -f "$LOG" ]; then tail -80 "$LOG"; else echo "(无)"; fi
+            echo '```'
+          } > "$SUMMARY"
+          wc -c "$SUMMARY"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c ci-logs
+          mkdir -p ci
+          cp "$SUMMARY" ci/build-log.md
+          git add -f ci/build-log.md
+          git commit -m "ci: build log for run ${{ github.run_number }}"
+          git push -f origin ci-logs
