@@ -2,6 +2,11 @@ name: Build IPA
 
 # 用 GitHub 的 macOS runner 当云 Mac：编译 → 打成未签名 IPA → 挂到 release（免登录下载）。
 # 触发：push 到 main（含本文件改动）或手动 Run workflow。
+#
+# 产物：
+#   https://github.com/<owner>/<repo>/releases/download/unsigned-latest/LiveActivityProbe-unsigned.ipa
+# 日志：
+#   ci-logs 分支的 ci/build-log.md（只保留错误行 + 尾部输出，便于排查）
 
 on:
   workflow_dispatch:
@@ -84,7 +89,7 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" \
               --title "Unsigned IPA (latest)" \
-              --notes "自动构建的未签名 IPA。需用 Sideloadly / AltStore / eSign 以自己的 Apple ID 重签后安装。"
+              --notes "自动构建的未签名 IPA。"
           gh release upload "$TAG" "$RUNNER_TEMP/LiveActivityProbe-unsigned.ipa" --clobber
           gh release view "$TAG" --json assets --jq '.assets[].name'
 
@@ -95,7 +100,7 @@ jobs:
           SUMMARY="$RUNNER_TEMP/summary.txt"
           LOG="$RUNNER_TEMP/build.log"
           {
-            echo "# Build IPA — run #${{ github.run_number }}"
+            echo "# Build IPA — run #${{ github.run_number }} (${{ matrix.runner }})"
             echo ""
             echo "job status: ${{ job.status }}"
             echo ""
@@ -120,6 +125,7 @@ jobs:
           git switch -c ci-logs
           mkdir -p ci
           cp "$SUMMARY" ci/build-log.md
+          git add -f ci/build.log.md 2>/dev/null || true
           git add -f ci/build-log.md
-          git commit -m "ci: build log for run ${{ github.run_number }}"
+          git commit -m "ci: build log for run ${{ github.run_number }} (${{ matrix.runner }})" || true
           git push -f origin ci-logs
