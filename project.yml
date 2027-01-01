@@ -1,0 +1,56 @@
+name: LiveActivityProbe
+
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGN_STYLE: Automatic
+    GENERATE_INFOPLIST_FILE: NO
+    TARGETED_DEVICE_FAMILY: "1,2"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+
+targets:
+  LiveActivityProbe:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/LiveActivityProbe.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.LiveActivityProbe
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.0"
+    dependencies:
+      - target: LiveActivityProbeWidgetExtension
+        embed: true
+        codeSign: true
+
+  LiveActivityProbeWidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: Shared
+    settings:
+      base:
+        INFOPLIST_FILE: Widget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widget/LiveActivityProbeWidget.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.LiveActivityProbe.LiveActivityProbeWidget
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.0"
+        SKIP_INSTALL: YES
