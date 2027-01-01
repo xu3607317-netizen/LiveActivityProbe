@@ -2,13 +2,6 @@ name: Build IPA
 
 # 用 GitHub 的 macOS runner 当云 Mac：编译 → 打成未签名 IPA → 挂到 release（免登录下载）。
 # 触发：push 到 main（含本文件改动）或手动 Run workflow。
-#
-# 产物：
-#   https://github.com/<owner>/<repo>/releases/download/unsigned-latest/LiveActivityProbe-unsigned.ipa
-# 日志：
-#   ci-logs 分支的 ci/build-log.md（只保留错误行 + 尾部输出，便于排查）
-#
-# 未签名 IPA 需用 Sideloadly / AltStore / eSign 以自己的 Apple ID 重签后安装。
 
 on:
   workflow_dispatch:
@@ -23,9 +16,14 @@ permissions:
 
 jobs:
   build-ipa:
-    name: Build unsigned IPA
-    # macos-latest = 自动解析到当前可用的 macOS runner（预装 Xcode，满足 iOS 17 SDK）
-    runs-on: macos-latest
+    name: Build unsigned IPA (${{ matrix.runner }})
+    # arm64 的 macOS runner 容量紧张（会长时间排队甚至抢不到机器），
+    # 所以同时开 Intel 与 latest 两条：哪条先拿到机器就用哪条编，另一条失败也不影响。
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
 
     steps:
@@ -101,18 +99,18 @@ jobs:
             echo ""
             echo "job status: ${{ job.status }}"
             echo ""
-            echo "## 错误行 / error lines"
+            echo "## 错误行"
             echo '```'
             if [ -f "$LOG" ]; then
-              grep -nE "error:|fatal error|The following build commands failed|BUILD FAILED" "$LOG" | head -120 || echo "(none)"
+              grep -nE "error:|fatal error|The following build commands failed|BUILD FAILED" "$LOG" | head -120 || echo "(无 error 关键字)"
             else
               echo "(build.log 不存在：可能在更早的步骤就失败了)"
             fi
             echo '```'
             echo ""
-            echo "## 日志尾部 / tail"
+            echo "## 日志尾部"
             echo '```'
-            if [ -f "$LOG" ]; then tail -80 "$LOG"; else echo "(none)"; fi
+            if [ -f "$LOG" ]; then tail -80 "$LOG"; else echo "(无)"; fi
             echo '```'
           } > "$SUMMARY"
           wc -c "$SUMMARY"
